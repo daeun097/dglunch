@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>callSheet 시험 페이지</title>
+  <style>
+    body { font-family: sans-serif; max-width: 420px; margin: 40px auto; padding: 0 16px; }
+    label { display: block; margin-bottom: 12px; }
+    input { display: block; width: 100%; box-sizing: border-box; padding: 8px; margin-top: 4px; }
+    button { padding: 8px 16px; margin-right: 8px; }
+    #error { color: red; }
+    #result { background: #f2f2f2; padding: 12px; min-height: 40px; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h2>callSheet 시험 페이지</h2>
+
+  <label>날짜 <input type="date" id="date"></label>
+  <label>메뉴 <input type="text" id="menu" placeholder="예: 비빔밥"></label>
+
+  <button id="saveBtn">저장하기</button>
+  <button id="loadBtn">읽어 오기</button>
+
+  <p id="error"></p>
+  <h3>시트의 답</h3>
+  <pre id="result"></pre>
+
+  <script>
+    const SHEET_URL = "https://script.google.com/macros/s/AKfycbx5glQ7AO4R6TcxBTTRLKY65v1hrZKSxk2SukJR1OEraVr451ijgMxZl0BLeMIULmmp/exec";
+
+    // 시트와 주고받는 함수: 성공하면 답(객체)을 돌려주고, 실패하면 오류를 던집니다.
+    async function callSheet(params) {
+      const url = SHEET_URL + "?" + new URLSearchParams(params);
+
+      let text;
+      try {
+        const response = await fetch(url); // 헤더 없는 GET 요청
+        if (!response.ok) {
+          throw new Error("HTTP 상태 " + response.status);
+        }
+        text = await response.text();
+      } catch (e) {
+        throw new Error("시트에 연결하지 못했습니다. (" + e.message + ")");
+      }
+
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        const error = new Error("시트의 답이 JSON 형식이 아닙니다. 배포 설정을 확인하세요.");
+        error.raw = text;
+        throw error;
+      }
+
+      if (!data.ok) {
+        const error = new Error(data.error || "알 수 없는 오류입니다.");
+        error.raw = text;
+        throw error;
+      }
+
+      return data;
+    }
+
+    const dateInput = document.getElementById("date");
+    const menuInput = document.getElementById("menu");
+    const saveBtn = document.getElementById("saveBtn");
+    const loadBtn = document.getElementById("loadBtn");
+    const errorBox = document.getElementById("error");
+    const resultBox = document.getElementById("result");
+
+    async function run(isSave) {
+      errorBox.textContent = "";
+      resultBox.textContent = "";
+
+      // "2026-12-24" → "20261224"
+      const date = dateInput.value.replaceAll("-", "");
+      const menu = menuInput.value.trim();
+
+      if (!date) {
+        errorBox.textContent = "날짜를 골라 주세요.";
+        return;
+      }
+      if (isSave && !menu) {
+        errorBox.textContent = "메뉴를 입력해 주세요.";
+        return;
+      }
+
+      // 요청 중에는 버튼을 잠가서 두 번 저장되는 것을 막습니다.
+      saveBtn.disabled = true;
+      loadBtn.disabled = true;
+      resultBox.textContent = "기다리는 중...";
+
+      try {
+        const params = isSave ? { date, menu } : { date };
+        const data = await callSheet(params);
+        resultBox.textContent = JSON.stringify(data);
+      } catch (e) {
+        errorBox.textContent = e.message;
+        resultBox.textContent = e.raw || "";
+      } finally {
+        saveBtn.disabled = false;
+        loadBtn.disabled = false;
+      }
+    }
+
+    saveBtn.addEventListener("click", () => run(true));
+    loadBtn.addEventListener("click", () => run(false));
+  </script>
+</body>
+</html>
