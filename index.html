@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- index.html : stlite로 main.py를 실행하는 페이지 -->
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>두근두근 급식실</title>
+
+    <!-- 1. stlite 디자인 파일 (파일 이름은 stlite.css 입니다) -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.76.0/build/stlite.css"
+    />
+  </head>
+  <body>
+    <!-- 2. 앱이 나타날 자리 -->
+    <div id="root"></div>
+
+    <!-- 3. stlite 프로그램 불러오기 -->
+    <script src="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.76.0/build/stlite.js"></script>
+
+    <!-- 4. main.py를 불러와서 #root 자리에 실행하기 -->
+    <script>
+      stlite.mount(
+        {
+          entrypoint: "main.py",
+          files: {
+            "main.py": { url: "./main.py" },
+          },
+        },
+        document.getElementById("root")
+      );
+    </script>
+  </body>
+</html>
