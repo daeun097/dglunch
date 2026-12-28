@@ -1,35 +1,156 @@
-<!doctype html>
-<!-- index.html : stlite로 main.py를 실행하는 페이지 -->
+<!DOCTYPE html>
 <html lang="ko">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>두근두근 급식실</title>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>두근두근 급식실</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 600px; margin: 24px auto; padding: 0 16px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
+    button { font-size: 16px; padding: 6px 14px; border-radius: 8px; border: 1px solid #ccc; background: #fff; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    #error { color: red; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>두근두근 급식실</h1>
+  <p id="info">오늘 메뉴를 불러오는 중…</p>
+  <p id="error"></p>
+  <div id="menus"></div>
 
-    <!-- 1. stlite 디자인 파일 (파일 이름은 stlite.css 입니다) -->
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.76.0/build/stlite.css"
-    />
-  </head>
-  <body>
-    <!-- 2. 앱이 나타날 자리 -->
-    <div id="root"></div>
+  <script>
+    const NEIS = "https://open.neis.go.kr/hub/mealServiceDietInfo";
+    const SHEET_URL = "https://script.google.com/macros/s/AKfycbx5glQ7AO4R6TcxBTTRLKY65v1hrZKSxk2SukJR1OEraVr451ijgMxZl0BLeMIULmmp/exec";
+    const DAY = 24 * 60 * 60 * 1000;
+    const ymd = date => date.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }).replaceAll("-", "");
 
-    <!-- 3. stlite 프로그램 불러오기 -->
-    <script src="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.76.0/build/stlite.js"></script>
+    // 시트와 주고받는 함수
+    // 성공하면 시트의 답(객체)을 돌려주고, 실패하면 까닭을 담은 오류를 던집니다.
+    async function callSheet(params) {
+      const url = SHEET_URL + "?" + new URLSearchParams(params).toString();
 
-    <!-- 4. main.py를 불러와서 #root 자리에 실행하기 -->
-    <script>
-      stlite.mount(
-        {
-          entrypoint: "main.py",
-          files: {
-            "main.py": { url: "./main.py" },
-          },
-        },
-        document.getElementById("root")
-      );
-    </script>
-  </body>
+      let response;
+      try {
+        response = await fetch(url); // GET 방식, 헤더 없음
+      } catch (e) {
+        throw new Error("시트에 연결하지 못했어요: " + e.message);
+      }
+
+      if (!response.ok) {
+        throw new Error("연결 실패 (상태 코드 " + response.status + ")");
+      }
+
+      const text = await response.text();
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        throw new Error("시트의 답이 JSON이 아니에요. Apps Script 배포 설정을 확인하세요.");
+      }
+
+      if (!data.ok) {
+        const error = new Error(data.error || "알 수 없는 오류");
+        error.data = data;
+        throw error;
+      }
+      return data;
+    }
+
+    // 오늘 급식을 찾는다. 오늘 급식이 없으면(주말 · 방학) 1주씩 거슬러 올라가 가장 최근 급식을 찾는다
+    async function getMeal() {
+      for (let week = 0; week < 15; week++) {
+        const end = new Date(Date.now() - 7 * week * DAY);
+        const params = new URLSearchParams({
+          Type: "json", ATPT_OFCDC_SC_CODE: "B10", SD_SCHUL_CODE: "7010073", MMEAL_SC_CODE: "2",
+          MLSV_FROM_YMD: ymd(new Date(end.getTime() - 6 * DAY)), MLSV_TO_YMD: ymd(end),
+        });
+        const data = await (await fetch(NEIS + "?" + params)).json();
+        if (!data.mealServiceDietInfo) continue;                // 이 주에는 급식이 없다
+        const row = data.mealServiceDietInfo[1].row.at(-1);     // 날짜순으로 오므로 마지막 줄이 가장 최근
+        // 메뉴는 <br/>로 이어져 온다. 나누고, 뒤의 (알레르기 번호)를 지운다
+        const menus = row.DDISH_NM.split("<br/>").map(item => item.replace(/\([0-9.\s]*\)/g, "").trim()).filter(item => item);
+        return { day: row.MLSV_YMD, menus: menus };
+      }
+      return null;
+    }
+
+    // 화면에 보일 안내: 오늘 급식이 아니면 며칠 급식인지 알려 준다
+    function label(day) {
+      const date = `${Number(day.slice(4, 6))}월 ${Number(day.slice(6, 8))}일`;
+      return day === ymd(new Date()) ? `오늘(${date}) 점심입니다.` : `오늘은 급식이 없어 최근 급식(${date})을 보여 줍니다.`;
+    }
+
+    let hearts = {};     // 메뉴별 하트 수 (시트에서 읽어 온다)
+    let meal = null;     // 화면에 보이는 급식 (날짜, 메뉴)
+    let loaded = false;  // 시트에서 하트 수를 읽었는지
+    let saving = false;  // 저장하는 중인지
+
+    function showError(message) {
+      document.getElementById("error").textContent = message;
+    }
+
+    // 화면 그리기
+    function draw() {
+      const box = document.getElementById("menus");
+      box.innerHTML = "";
+      for (const menu of meal.menus) {
+        const row = document.createElement("div");
+        row.className = "row";
+        const name = document.createElement("span");
+        name.textContent = menu;
+        const button = document.createElement("button");
+        button.textContent = loaded ? `❤️ ${hearts[menu] || 0}` : "❤️ …";
+        button.disabled = !loaded || saving; // 읽기 전이나 저장 중에는 잠금
+        button.onclick = () => addHeart(menu);
+        row.append(name, button);
+        box.append(row);
+      }
+    }
+
+    // 하트 누르기: 먼저 숫자를 올리고, 그다음 시트에 저장한다
+    async function addHeart(menu) {
+      if (saving) return;
+      saving = true;
+      showError("");
+      const before = hearts[menu] || 0; // 되돌릴 때 쓸 원래 숫자
+      hearts[menu] = before + 1;
+      draw();
+
+      try {
+        await callSheet({ date: meal.day, menu: menu });
+      } catch (e) {
+        hearts[menu] = before;          // 저장 실패: 숫자 되돌리기
+        showError(`'${menu}' 하트를 저장하지 못했어요. 까닭: ${e.message}`);
+      } finally {
+        saving = false;
+        draw();
+      }
+    }
+
+    // 앱을 열 때: 급식 읽기 → 하트 수 읽기
+    async function start() {
+      const info = document.getElementById("info");
+      try {
+        meal = await getMeal();
+      } catch (e) {
+        info.textContent = "나이스에 연결하지 못했습니다. 잠시 뒤 새로고침하세요.";
+        return;
+      }
+      if (!meal) { info.textContent = "급식을 찾지 못했습니다."; return; }
+      info.textContent = label(meal.day) + " 좋아하는 메뉴에 하트를 눌러 주세요.";
+      draw(); // 메뉴를 먼저 보여 준다
+
+      try {
+        const data = await callSheet({ date: meal.day });
+        hearts = data.counts || {};
+        loaded = true;
+        draw();
+      } catch (e) {
+        showError(`하트 수를 읽지 못했어요. 새로고침해 주세요. 까닭: ${e.message}`);
+      }
+    }
+
+    start();
+  </script>
+</body>
 </html>
